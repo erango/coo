@@ -181,10 +181,6 @@ pub fn App() -> Element {
                         ));
                     }
                 }
-                "agent-reconnect" => {
-                    let mut o = s.agent_reconnect;
-                    o.set(true);
-                }
                 "archive-offer" => {
                     let mut o = s.archive_offer;
                     o.set(Some(archive_offer::ArchiveOffer {
@@ -808,7 +804,6 @@ pub fn App() -> Element {
         div { style: "display:none", dangerous_inner_html: APP_ICONS }
         {body}
         if *s.agent_setup_open.read() { agent_setup::AgentSetup {} }
-        if *s.agent_reconnect.read() && !*s.agent_setup_open.read() { agent_setup::AgentReconnect {} }
         if s.archive_offer.read().is_some() { archive_offer::ArchiveOfferDialog {} }
         if *s.tour_open.read() { tour::Tour {} }
         if *s.welcome_in.read() { tour::WelcomeIn {} }
@@ -1687,10 +1682,6 @@ pub fn run(s: AppState, what: Do) {
             }
             if *s.agent_setup_open.read() {
                 let mut o = s.agent_setup_open;
-                return o.set(false);
-            }
-            if *s.agent_reconnect.read() {
-                let mut o = s.agent_reconnect;
                 return o.set(false);
             }
             if s.archive_offer.read().is_some() {

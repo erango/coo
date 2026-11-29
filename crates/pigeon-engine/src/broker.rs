@@ -14,12 +14,8 @@ use crate::Pigeon;
 /// Something the person should see in Coo after an agent's request.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Notice {
-    /// A helper was turned away (usually started before Coo updated).
-    Refused,
     /// An agent needed this account, and its sign-in has expired.
     SignInRequired(String),
-    /// A helper's request was taken (a restarted helper got through).
-    Served,
 }
 
 pub type Notify = Arc<dyn Fn(Notice) + Send + Sync>;
@@ -51,9 +47,6 @@ impl AppBroker {
             _ => None,
         };
         let resp = self.answer_inner(req).await;
-        if let Some(notify) = &self.notify {
-            notify(Notice::Served);
-        }
         if resp.failure == Some(Failure::SignInRequired)
             && let (Some(notify), Some(account)) = (&self.notify, account)
         {
@@ -121,12 +114,6 @@ impl AppBroker {
 impl Handler for AppBroker {
     fn handle(&self, req: Request) -> BoxFuture<'_, Response> {
         Box::pin(self.answer(req))
-    }
-
-    fn refused(&self) {
-        if let Some(notify) = &self.notify {
-            notify(Notice::Refused);
-        }
     }
 }
 
@@ -243,14 +230,10 @@ mod tests {
         let sink = seen.clone();
         let broker = AppBroker { app: app.clone(), notify: Some(Arc::new(move |n| sink.lock().unwrap().push(n))) };
         // No password stored: the agent is told to sign in again, and so is
-        // the app (the request still got through: Served).
+        // the app.
         let r = broker.answer(Request::Secret { account: icloud.id.clone() }).await;
         assert_eq!(r.failure, Some(Failure::SignInRequired));
-        broker.refused();
-        assert_eq!(
-            *seen.lock().unwrap(),
-            vec![Notice::Served, Notice::SignInRequired(icloud.id.clone()), Notice::Refused]
-        );
+        assert_eq!(*seen.lock().unwrap(), vec![Notice::SignInRequired(icloud.id.clone())]);
         std::fs::remove_dir_all(dir).ok();
     }
 

@@ -45,6 +45,11 @@ struct Tool {
 /// Account parameter (all tools take ids from list_accounts).
 const ACCOUNT: &str = "Account id from list_accounts (e.g. google:me@gmail.com), or its email.";
 
+/// Whether `name` is a tool that sends or changes something.
+pub fn is_write(name: &str) -> bool {
+    tools().iter().any(|t| t.name == name && t.write)
+}
+
 fn tools() -> Vec<Tool> {
     let s = |props: Value, required: &[&str]| json!({"type": "object", "properties": props, "required": required});
     let str_ = |d: &str| json!({"type": "string", "description": d});

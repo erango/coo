@@ -10,6 +10,7 @@
 mod dev;
 mod guide;
 mod mcp;
+mod mcp_relay;
 mod ops;
 mod out;
 mod rules;
@@ -519,6 +520,10 @@ async fn run(cli: Cli) -> pigeon_core::Result<()> {
             DevCmd::Seed { messages, accounts, events } => dev::seed(&db, *messages, *accounts, *events),
             DevCmd::Bench { runs } => dev::bench(&db, (*runs).max(3)),
         };
+    }
+    // The agent talks to a relay that restarts the real server if it dies.
+    if matches!(cli.cmd, Cmd::Mcp { .. }) && std::env::var_os(mcp_relay::WORKER).is_none() {
+        return mcp_relay::run().await;
     }
     // Sign-ins come from the running app (no Keychain prompts for agents).
     // Only a person at a terminal may fall back to the Keychain directly.

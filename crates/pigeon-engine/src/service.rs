@@ -645,9 +645,6 @@ pub enum Delta {
         invite: Option<Box<InviteView>>,
     },
     /// A body couldn't be fetched; `gone` = the server no longer has it.
-    /// An agent's helper was turned away (it predates this Coo): the app
-    /// shows how to reconnect it.
-    AgentReconnect,
     BodyFailed {
         account_id: String,
         message_id: String,
@@ -2600,18 +2597,9 @@ impl Service {
 fn agent_notices(svc: std::sync::Weak<Service>) -> crate::broker::Notify {
     use crate::broker::Notice;
     const QUIET_MS: i64 = 5 * 60 * 1000;
-    // A refused helper usually restarts itself from the updated Coo and
-    // gets through; the steps show only when nothing does by then.
-    const RECOVER_MS: u64 = 6000;
     let last: Arc<std::sync::Mutex<std::collections::HashMap<Notice, i64>>> = Default::default();
-    let served = Arc::new(AtomicI64::new(0));
     Arc::new(move |notice: Notice| {
         let Some(svc) = svc.upgrade() else { return };
-        if notice == Notice::Served {
-            served.store(now_ms(), Ordering::Relaxed);
-            return;
-        }
-        let served = served.clone();
         {
             let mut last = last.lock().unwrap();
             let now = now_ms();
@@ -2626,14 +2614,6 @@ fn agent_notices(svc: std::sync::Weak<Service>) -> crate::broker::Notify {
                 svc.send(Delta::Toast(Toast { id, message, error: true, banner: true, ..Default::default() }));
             };
             match notice {
-                Notice::Refused => {
-                    let refused_at = now_ms();
-                    tokio::time::sleep(Duration::from_millis(RECOVER_MS)).await;
-                    if served.load(Ordering::Relaxed) <= refused_at {
-                        svc.send(Delta::AgentReconnect);
-                    }
-                }
-                Notice::Served => {}
                 Notice::SignInRequired(account) => {
                     let email = account.split_once(':').map_or(account.as_str(), |(_, e)| e).to_string();
                     svc.set_sync(|s| {
