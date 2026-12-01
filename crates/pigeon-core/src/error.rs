@@ -77,6 +77,9 @@ impl Error {
                     | HostUnreachable
                     | NetworkUnreachable
                     | NetworkDown
+                    // The server dropped the connection mid-stream (e.g.
+                    // TLS without close_notify).
+                    | UnexpectedEof
             ),
             Error::Other(m) => network_text(m),
             _ => false,
@@ -107,6 +110,9 @@ mod tests {
     #[test]
     fn network_classification() {
         assert!(Error::Io(std::io::Error::new(std::io::ErrorKind::TimedOut, "x")).is_network());
+        assert!(
+            Error::Io(std::io::Error::new(std::io::ErrorKind::UnexpectedEof, "peer closed connection")).is_network()
+        );
         assert!(Error::Other("imap: dns error: failed to lookup address information".into()).is_network());
         assert!(!Error::Api { status: 500, url: String::new(), body: String::new() }.is_network());
         assert!(!Error::SignInRequired("a".into()).is_network());

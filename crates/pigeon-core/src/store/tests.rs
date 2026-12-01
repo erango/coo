@@ -1043,3 +1043,22 @@ fn watches_catch_once_and_needs_you_tracks_done() {
     assert!(s.delete_watch(&w.id).unwrap());
     assert!(s.needs_you(Some(1_000), 70).unwrap().is_empty(), "its items go with it");
 }
+
+#[test]
+fn a_write_transaction_takes_the_lock_up_front() {
+    let dir = std::env::temp_dir().join(format!("coo-lock-{}", crate::auth::random_token(6)));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("pigeon.db");
+    let mut app = Store::open(&path).unwrap();
+    let helper = Store::open(&path).unwrap();
+    helper.conn.execute_batch("PRAGMA busy_timeout = 50").unwrap();
+    // While the app's transaction is open (even before it writes), a
+    // helper's write waits rather than slipping in and failing the app's.
+    let tx = app.conn.transaction().unwrap();
+    let r = helper.upsert_account(&account(ProviderKind::Google, "a@gmail.com"));
+    assert!(r.is_err(), "the helper got in during the app's transaction");
+    tx.commit().unwrap();
+    helper.upsert_account(&account(ProviderKind::Google, "a@gmail.com")).unwrap();
+    drop((app, helper));
+    std::fs::remove_dir_all(dir).ok();
+}

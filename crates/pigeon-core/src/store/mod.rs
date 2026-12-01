@@ -81,6 +81,11 @@ impl Store {
 
     fn init(mut conn: Connection) -> Result<Self> {
         conn.query_row("PRAGMA journal_mode = WAL", [], |_| Ok(()))?;
+        // Agents' helpers write to the same file. A deferred transaction
+        // that reads first and then writes fails at once ("database is
+        // locked", busy_timeout doesn't apply) if a helper wrote in
+        // between; taking the write lock up front waits its turn instead.
+        conn.set_transaction_behavior(rusqlite::TransactionBehavior::Immediate);
         conn.execute_batch(
             "PRAGMA synchronous = NORMAL;
              PRAGMA foreign_keys = ON;
