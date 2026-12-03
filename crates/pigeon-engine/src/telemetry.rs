@@ -192,6 +192,8 @@ pub fn init(release: &'static str, default_filter: &str) -> Option<Guard> {
         opts.environment = Some(Cow::Borrowed(if cfg!(debug_assertions) { "development" } else { "production" }));
         opts.send_default_pii = false;
         opts.attach_stacktrace = true;
+        // Sessions are started by hand below, for the app only.
+        opts.auto_session_tracking = false;
         opts.before_send = Some(Arc::new(|mut e| {
             scrub_event(&mut e);
             Some(e)
@@ -232,8 +234,70 @@ pub fn init(release: &'static str, default_filter: &str) -> Option<Guard> {
 
     if guard.is_some() {
         tracing::info!(release, "crash reporting on");
+        // A random id for this Mac's install, nothing more: it lets Sentry
+        // count how many Macs run Coo and how many an issue affects.
+        let id = install_id();
+        sentry::configure_scope(|s| s.set_user(Some(sentry::User { id: Some(id), ..Default::default() })));
+        if release.starts_with("coo-app@") {
+            start_sessions();
+        }
     }
     guard
+}
+
+/// This install's anonymous id (`logs/.install-id` in the data folder, made
+/// once): 32 random hex digits, unrelated to any account or address.
+fn install_id() -> String {
+    if cfg!(test) {
+        return "0".repeat(32);
+    }
+    let path = pigeon_core::paths::data_dir().ok().map(|d| d.join("logs").join(".install-id"));
+    if let Some(saved) = path.as_ref().and_then(|p| std::fs::read_to_string(p).ok()).map(|s| s.trim().to_string())
+        && is_install_id(&saved)
+    {
+        return saved;
+    }
+    let mut bytes = [0u8; 16];
+    if getrandom::fill(&mut bytes).is_err() {
+        bytes[..8].copy_from_slice(
+            &(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH))
+                .map_or(0, |d| d.as_nanos() as u64)
+                .to_le_bytes(),
+        );
+    }
+    let id: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+    if let Some(p) = path {
+        let _ = p.parent().map(std::fs::create_dir_all);
+        let _ = std::fs::write(p, &id);
+    }
+    id
+}
+
+fn is_install_id(s: &str) -> bool {
+    s.len() == 32 && s.chars().all(|c| c.is_ascii_hexdigit())
+}
+
+/// Release health: one session per day of the app running (Coo can stay
+/// open for weeks, and a session only counts on the day it starts), so
+/// Sentry sees daily active installs and the crash-free rate per version.
+fn start_sessions() {
+    const DAY: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
+    // The process hub: threads started later share its session. (After a
+    // daily restart, threads already running keep the ended one, so their
+    // errors no longer mark the session; crashes on the UI thread still do.)
+    let hub = sentry::Hub::main();
+    hub.start_session();
+    let _ = std::thread::Builder::new().name("telemetry-sessions".into()).spawn(move || {
+        let mut started = std::time::Instant::now();
+        loop {
+            std::thread::sleep(std::time::Duration::from_secs(15 * 60));
+            if started.elapsed() >= DAY {
+                hub.end_session();
+                hub.start_session();
+                started = std::time::Instant::now();
+            }
+        }
+    });
 }
 
 fn is_local(c: char) -> bool {
@@ -464,6 +528,13 @@ pub fn scrub_breadcrumb(b: &mut Breadcrumb) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn an_install_id_is_32_hex_digits() {
+        assert!(super::is_install_id("0123456789abcdef0123456789abcdef"));
+        assert!(!super::is_install_id("0123456789abcdef"));
+        assert!(!super::is_install_id("someone@example.com_____________"));
+    }
+
     use super::*;
 
     #[test]

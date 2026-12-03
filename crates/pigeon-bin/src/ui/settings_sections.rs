@@ -1190,7 +1190,7 @@ pub fn Privacy() -> Element {
             }
         }
         Group { title: "Sharing",
-            Row { label: "Crash reports", hint: "Anonymous: addresses and message text are removed. Applies next launch.",
+            Row { label: "Crash reports", hint: "Anonymous: addresses and message text are removed, and this Mac is counted by a random id. Applies next launch.",
                 input { class: "switch", r#type: "checkbox", checked: cur.crash_reports, "aria-label": "Crash reports",
                     onchange: move |_| { prefs::update(|x| x.crash_reports = !x.crash_reports); p.set(prefs::get()); } }
             }
