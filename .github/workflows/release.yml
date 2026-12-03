@@ -30,7 +30,7 @@ concurrency:
   cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 jobs:
-  # Both architectures build on one runner, one after the other (x86_64 is
+  # Both architectures build on one runner, in parallel (x86_64 is
   # cross-compiled on Apple silicon). A second macOS runner sometimes never
   # got assigned, and the release sat cancelled in the queue.
   build:
@@ -68,8 +68,11 @@ jobs:
               [ -n "${!v}" ] || echo "::warning::$v is not set; sign-in for that provider won't work in this build"
             done
           fi
+          # One cargo run for both targets: codegen-units = 1 leaves the last
+          # crates on a single core, so the two architectures overlap there.
+          cargo build -p pigeon-bin -p pigeon-cli --release \
+            --target aarch64-apple-darwin --target x86_64-apple-darwin
           for t in aarch64-apple-darwin x86_64-apple-darwin; do
-            cargo build -p pigeon-bin -p pigeon-cli --release --target $t
             mkdir -p out/$t
             cp target/$t/release/{pigeon-app,coo} out/$t/
           done
