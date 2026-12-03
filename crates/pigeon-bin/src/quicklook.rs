@@ -56,6 +56,26 @@ mod mac {
             fn item(&self, _panel: *mut AnyObject, _index: isize) -> *mut AnyObject {
                 Retained::as_ptr(self.ivars()).cast::<AnyObject>().cast_mut()
             }
+
+            /// Opens the panel; run from the run loop, see `preview`.
+            #[unsafe(method(coo_show:))]
+            fn show(&self, _arg: *mut AnyObject) {
+                let Some(cls) = AnyClass::get(c"QLPreviewPanel") else { return };
+                // SAFETY: QLPreviewPanel's documented class and instance
+                // methods, on the main thread (performSelector's run loop);
+                // the data source is kept alive in SOURCE.
+                unsafe {
+                    let panel: *mut AnyObject = msg_send![cls, sharedPreviewPanel];
+                    if panel.is_null() {
+                        return;
+                    }
+                    let _: () = msg_send![panel, setDataSource: self];
+                    let _: () = msg_send![panel, reloadData];
+                    let _: () = msg_send![panel, setCurrentPreviewItemIndex: 0isize];
+                    let none: *mut AnyObject = std::ptr::null_mut();
+                    let _: () = msg_send![panel, makeKeyAndOrderFront: none];
+                }
+            }
         }
     );
 
@@ -69,27 +89,25 @@ mod mac {
     }
 
     pub fn preview(path: &Path) -> bool {
-        if MainThreadMarker::new().is_none() {
+        if MainThreadMarker::new().is_none() || AnyClass::get(c"QLPreviewPanel").is_none() {
             return false;
         }
-        let Some(cls) = AnyClass::get(c"QLPreviewPanel") else { return false };
         let source: Retained<Source> = {
             let this = Source::alloc().set_ivars(url(path));
             // SAFETY: NSObject's init on a freshly allocated instance.
             unsafe { msg_send![super(this), init] }
         };
-        // SAFETY: QLPreviewPanel's documented class and instance methods,
-        // on the main thread; the data source is kept alive in SOURCE.
+        // Opening the panel spins a nested event loop while it loads, and
+        // the web view's requests in that loop re-enter the UI, which is
+        // still inside the click that asked for the preview (a RefCell
+        // "already borrowed" panic). So the panel opens on the next turn of
+        // the run loop, after the click has returned.
+        // SAFETY: NSObject's performSelector:withObject:afterDelay: with a
+        // selector Source implements, on the main thread.
         unsafe {
-            let panel: *mut AnyObject = msg_send![cls, sharedPreviewPanel];
-            if panel.is_null() {
-                return false;
-            }
-            let _: () = msg_send![panel, setDataSource: &*source];
-            let _: () = msg_send![panel, reloadData];
-            let _: () = msg_send![panel, setCurrentPreviewItemIndex: 0isize];
             let none: *mut AnyObject = std::ptr::null_mut();
-            let _: () = msg_send![panel, makeKeyAndOrderFront: none];
+            let _: () =
+                msg_send![&*source, performSelector: objc2::sel!(coo_show:), withObject: none, afterDelay: 0.0f64];
         }
         SOURCE.with(|s| *s.borrow_mut() = Some(source));
         true
