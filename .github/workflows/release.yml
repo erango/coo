@@ -94,8 +94,13 @@ jobs:
           dsyms=$(find target/{aarch64,x86_64}-apple-darwin/release -maxdepth 2 -type d -name '*.dSYM')
           [ -n "$dsyms" ] || { echo "::error::no dSYM found"; exit 1; }
           echo "$dsyms"
-          brew install getsentry/tools/sentry-cli >/dev/null
-          sentry-cli debug-files upload --wait $dsyms
+          # Pinned release binary, checked against its published digest
+          # (Homebrew now refuses third-party tap formulas until trusted).
+          v=3.8.2
+          curl -fsSL -o sentry-cli "https://github.com/getsentry/sentry-cli/releases/download/$v/sentry-cli-Darwin-universal"
+          echo "2d1b118fa46960ba5e8e0cca9a6e197366905776a0ddc5a89c7d05a3908b77db  sentry-cli" | shasum -a 256 -c -
+          chmod +x sentry-cli
+          ./sentry-cli debug-files upload --wait $dsyms
 
       - uses: actions/upload-artifact@v4
         if: env.IS_TAG == 'true'
