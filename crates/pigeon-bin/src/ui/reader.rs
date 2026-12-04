@@ -439,7 +439,7 @@ pub(super) fn Thread(view: ReaderView, #[props(default)] windowed: bool) -> Elem
                     let (s1, s2, s3) = (start.clone(), start.clone(), start.clone());
                     let (k_reply, k_all, k_fwd) = (hint(Do::Reply), hint(Do::ReplyAll), hint(Do::Forward));
                     rsx! {
-                        div { class: "reply-card",
+                        div { class: "reply-card inverse",
                             super::avatar::Avatar { email: me_email, label: me_label, class: "avatar--28" }
                             button { class: "reply-card__field", r#type: "button", onclick: move |_| start(ReplyKind::Reply),
                                 span { dir: "auto", "Reply to {to}…" }

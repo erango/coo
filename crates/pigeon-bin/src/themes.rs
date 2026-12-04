@@ -870,6 +870,47 @@ pub fn hc_css() -> String {
     out
 }
 
+/// The opposite mode's tokens, for an `.inverse` surface (the reply card):
+/// it takes the colors the same palette uses in the other mode, so it stands
+/// out from the sheet around it while staying in the theme. A dark surface
+/// gets the dark sheet's levels (app.css: the sheet sits between bg-2 and
+/// bg-3), so it looks the way the reader does in dark mode.
+fn inverse_declarations(r: &Resolved, hc: bool) -> String {
+    let mut s = if hc { hc_declarations(r) } else { declarations(r) };
+    if r.dark {
+        let r = if hc { high_contrast(r) } else { r.clone() };
+        let sheet = r.bg[2].mix(r.bg[3], 0.3);
+        let t1 = r.text[0];
+        for (i, t) in [0.0, 0.03, 0.06, 0.10].into_iter().enumerate() {
+            let _ = writeln!(s, "  --bg-{i}: {};", sheet.mix(t1, t).hex());
+        }
+    }
+    s
+}
+
+/// Every palette's `.inverse` surface: light tokens while the app is dark,
+/// dark tokens while it's light, in the same three cases as the palettes,
+/// with and without high contrast.
+pub fn inverse_css() -> String {
+    let mut out = String::from("/* Inverse surfaces (themes.rs). */\n");
+    let all = std::iter::once((DEFAULT, default_resolved(true), default_resolved(false)))
+        .chain(FAMILIES.iter().map(|f| (f.id, resolve_mode(&f.dark, true), resolve_mode(&f.light, false))));
+    for (p, d, l) in all {
+        for hc in [false, true] {
+            // The app is dark: the surface is light, and the other way round.
+            let (on_dark, on_light) = (inverse_declarations(&l, hc), inverse_declarations(&d, hc));
+            let root = format!(":root[data-palette=\"{p}\"]{}", if hc { "[data-contrast=\"high\"]" } else { "" });
+            let _ = write!(
+                out,
+                "{root} .inverse,\n{root}[data-theme=\"dark\"] .inverse {{\n{on_dark}}}\n\
+                 {root}[data-theme=\"light\"] .inverse {{\n{on_light}}}\n\
+                 @media (prefers-color-scheme: light) {{\n{root}:not([data-theme=\"dark\"]):not([data-theme=\"light\"]) .inverse {{\n{on_light}}}\n}}\n"
+            );
+        }
+    }
+    out
+}
+
 /// A palette's card swatch in high contrast (see [`swatch`]).
 pub fn swatch_hc(id: &str, dark: bool) -> [String; 5] {
     let r = high_contrast(&resolved(id, dark).unwrap_or_else(|| default_resolved(dark)));
@@ -894,6 +935,10 @@ mod tests {
             }
         }
         assert!(hc_css().contains("[data-palette=\"pigeon\"][data-contrast=\"high\"]"));
+        assert!(
+            inverse_css()
+                .contains(":root[data-palette=\"pigeon\"][data-theme=\"light\"] .inverse {\n  color-scheme: dark;")
+        );
         // Coo's own palette is read from tokens.css, not a fallback.
         assert_eq!(default_resolved(true).accent.hex(), "#3CCFAE");
         assert_eq!(default_resolved(false).bg[1].hex(), "#F5F5F3");

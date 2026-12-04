@@ -1967,7 +1967,9 @@ input:disabled, label:has(> input:disabled) { cursor: default; }
 /* Original colors: the email on its own paper, clearly the sender's. */
 .reader .mail-body[data-render="paper"] .mail-frame[data-render="paper"] { border-radius: 0; box-shadow: none; }
 
-/* The reply: the message fades into the sheet above a floating card. */
+/* The reply: the message fades into the sheet above a floating card. The
+   card is an inverse surface (themes::inverse_css): the palette's other
+   mode, so it stands apart from the message it sits on. */
 .reply-dock { position: relative; flex: none; padding: 0 40px 18px; }
 /* A short, light fade: the message softens under the card rather than
    washing out (it never reaches full sheet colour). */
@@ -1977,7 +1979,7 @@ input:disabled, label:has(> input:disabled) { cursor: default; }
 }
 .reply-card {
   display: flex; align-items: center; gap: 10px; padding: 10px 12px 10px 14px; border-radius: 14px;
-  background: var(--bg-0); box-shadow: 0 0 0 1px var(--line-strong), 0 8px 24px rgba(0, 0, 0, 0.35);
+  background: var(--bg-0); color: var(--text-1); box-shadow: 0 0 0 1px var(--line-strong), 0 8px 24px rgba(0, 0, 0, 0.35);
 }
 :root[data-theme="light"] .reply-card { box-shadow: 0 0 0 1px var(--line-strong), 0 -2px 10px rgba(15, 17, 20, 0.04), 0 6px 22px rgba(15, 17, 20, 0.08); }
 @media (prefers-color-scheme: light) {
