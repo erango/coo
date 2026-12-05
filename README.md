@@ -71,8 +71,8 @@ Using Coo from Claude or another agent (CLI `--json`, `coo mcp`): see
 Optional crash reporting: `export PIGEON_SENTRY_DSN=<dsn>` (Sentry project,
 platform Rust). Off when unset; `PIGEON_TELEMETRY=off` disables it regardless.
 With it on, events carry a random per-install id (`logs/.install-id` in the
-data folder), and the app sends one Release Health session per day, so Sentry
-counts active Macs and the crash-free rate per version.
+data folder), and the app sends one Release Health session per hour of use, so
+Sentry counts active Macs and the crash-free rate per version.
 
 Release builds can bake the client ids in at compile time by setting the same
 env vars during `cargo build --release`.

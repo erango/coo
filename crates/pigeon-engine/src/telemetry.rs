@@ -277,21 +277,24 @@ fn is_install_id(s: &str) -> bool {
     s.len() == 32 && s.chars().all(|c| c.is_ascii_hexdigit())
 }
 
-/// Release health: one session per day of the app running (Coo can stay
-/// open for weeks, and a session only counts on the day it starts), so
-/// Sentry sees daily active installs and the crash-free rate per version.
+/// Release health: one session per hour of the app running, so Sentry
+/// counts active installs (by the install id) and the crash-free rate per
+/// version. The SDK sends a session only when it ends or with an error
+/// report, and Coo can stay open for weeks, so a session that lasted until
+/// quit would rarely arrive; ending each one after an hour reports a running
+/// Mac within the hour.
 fn start_sessions() {
-    const DAY: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
+    const LENGTH: std::time::Duration = std::time::Duration::from_secs(60 * 60);
     // The process hub: threads started later share its session. (After a
-    // daily restart, threads already running keep the ended one, so their
-    // errors no longer mark the session; crashes on the UI thread still do.)
+    // restart, threads already running keep the ended one, so their errors
+    // no longer mark the session; crashes on the UI thread still do.)
     let hub = sentry::Hub::main();
     hub.start_session();
     let _ = std::thread::Builder::new().name("telemetry-sessions".into()).spawn(move || {
         let mut started = std::time::Instant::now();
         loop {
-            std::thread::sleep(std::time::Duration::from_secs(15 * 60));
-            if started.elapsed() >= DAY {
+            std::thread::sleep(std::time::Duration::from_secs(5 * 60));
+            if started.elapsed() >= LENGTH {
                 hub.end_session();
                 hub.start_session();
                 started = std::time::Instant::now();
