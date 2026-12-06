@@ -44,6 +44,8 @@ struct Tool {
 
 /// Account parameter (all tools take ids from list_accounts).
 const ACCOUNT: &str = "Account id from list_accounts (e.g. google:me@gmail.com), or its email.";
+const ATTACH: &str = "Local files to attach: full paths (starting with / or ~/), up to 25 MB in all. Tell the user \
+    which files you attached before they agree to send.";
 
 /// Whether `name` is a tool that sends or changes something.
 pub fn is_write(name: &str) -> bool {
@@ -291,6 +293,7 @@ fn tools() -> Vec<Tool> {
                        "mode": ex("Default reply.", json!(["reply", "reply_all", "forward"])),
                        "from": str_("Send from this address instead of the default."),
                        "to": strs("Recipients (required for forward; overrides for replies)."),
+                       "attach": strs(ATTACH),
                        "send": bool_("Actually send. Leave false to save a draft for the user to review.", false)}),
                 &["account", "message_id", "body"],
             ),
@@ -304,6 +307,7 @@ fn tools() -> Vec<Tool> {
                 json!({"from": str_("One of the user's addresses (see list_accounts)."), "to": strs("Recipients."),
                        "cc": strs("Cc recipients."), "subject": str_("Subject line."),
                        "body": str_("Plain text."),
+                       "attach": strs(ATTACH),
                        "send": bool_("Actually send. Leave false to save a draft.", false)}),
                 &["from", "to", "subject", "body"],
             ),
@@ -509,7 +513,7 @@ async fn call(app: &Pigeon, w: Writes, name: &str, a: &Value) -> pigeon_core::Re
                 "forward" => ReplyKind::Forward,
                 _ => ReplyKind::Reply,
             };
-            let to = strings(a, "to");
+            let (to, attach) = (strings(a, "to"), strings(a, "attach"));
             let r = ops::Reply {
                 account: need(a, "account")?,
                 message_id: need(a, "message_id")?,
@@ -517,11 +521,12 @@ async fn call(app: &Pigeon, w: Writes, name: &str, a: &Value) -> pigeon_core::Re
                 from: arg(a, "from"),
                 to: &to,
                 body: need(a, "body")?,
+                attach: &attach,
             };
             j(&ops::reply(app, w, r, !flag(a, "send", false)).await?)
         }
         "send_email" => {
-            let (to, cc) = (strings(a, "to"), strings(a, "cc"));
+            let (to, cc, attach) = (strings(a, "to"), strings(a, "cc"), strings(a, "attach"));
             let m = ops::NewMail {
                 from: need(a, "from")?,
                 to: &to,
@@ -529,7 +534,7 @@ async fn call(app: &Pigeon, w: Writes, name: &str, a: &Value) -> pigeon_core::Re
                 bcc: &[],
                 subject: need(a, "subject")?,
                 body: need(a, "body")?,
-                attach: &[],
+                attach: &attach,
             };
             j(&ops::send(app, w, m, !flag(a, "send", false)).await?)
         }

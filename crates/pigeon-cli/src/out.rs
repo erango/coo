@@ -269,6 +269,8 @@ pub struct DraftOut {
     pub to: Vec<AddrOut>,
     pub cc: Vec<AddrOut>,
     pub subject: String,
+    /// File names attached (a forward's carried-over ones too).
+    pub attachments: Vec<String>,
     pub crosses_accounts: bool,
     /// Set once sent.
     pub message_id: Option<String>,
@@ -287,6 +289,7 @@ impl DraftOut {
             to: addrs(&d.to),
             cc: addrs(&d.cc),
             subject: d.subject.clone(),
+            attachments: d.attachments.iter().map(|a| a.name.clone()).collect(),
             crosses_accounts: d.crosses_accounts(),
             message_id,
             in_server_drafts: false,

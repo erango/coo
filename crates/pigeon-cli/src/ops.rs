@@ -427,6 +427,48 @@ pub struct NewMail<'a> {
     pub attach: &'a [String],
 }
 
+/// Local files to attach, checked first: each an existing regular file
+/// (`~/` is expanded; otherwise the path must be absolute, since an agent's
+/// working directory is anyone's guess), none inside Coo's own data folder
+/// (it holds the mail database and sign-in tokens), and all together under
+/// the 25 MB a message can carry.
+pub fn files(paths: &[String]) -> Result<Vec<DraftAttachment>> {
+    let data = pigeon_core::paths::data_dir().ok().and_then(|d| d.canonicalize().ok());
+    files_outside(paths, data.as_deref())
+}
+
+fn files_outside(paths: &[String], data: Option<&std::path::Path>) -> Result<Vec<DraftAttachment>> {
+    let mut total = 0u64;
+    let mut out = Vec::new();
+    for raw in paths {
+        let path = match raw.strip_prefix("~/") {
+            Some(rest) => std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(rest)),
+            None => Some(std::path::PathBuf::from(raw)),
+        }
+        .filter(|p| p.is_absolute())
+        .ok_or_else(|| Error::Other(format!("attachment {raw:?}: give a full path (starting with / or ~/)")))?;
+        let real = path.canonicalize().map_err(|e| Error::Other(format!("attachment {raw:?}: {e}")))?;
+        let meta = std::fs::metadata(&real).map_err(|e| Error::Other(format!("attachment {raw:?}: {e}")))?;
+        if !meta.is_file() {
+            return Err(Error::Other(format!("attachment {raw:?} is not a file")));
+        }
+        if data.is_some_and(|d| real.starts_with(d)) {
+            return Err(Error::Other(format!("attachment {raw:?} is in Coo's data folder, which can't be attached")));
+        }
+        total += meta.len();
+        if total > pigeon_core::drive::MAX_MESSAGE_BYTES {
+            return Err(Error::Other("attachments are over 25 MB in all, more than a message can carry".into()));
+        }
+        let name = real.file_name().map(|n| n.to_string_lossy().into_owned());
+        out.push(DraftAttachment {
+            name: name.unwrap_or_else(|| "attachment".into()),
+            content_type: None,
+            source: AttachmentSource::File { path: real.to_string_lossy().into_owned() },
+        });
+    }
+    Ok(out)
+}
+
 /// Compose and send. With `dry_run`, saves a draft and returns it unsent.
 pub async fn send(app: &Pigeon, w: Writes, m: NewMail<'_>, dry_run: bool) -> Result<DraftOut> {
     if !dry_run {
@@ -438,14 +480,7 @@ pub async fn send(app: &Pigeon, w: Writes, m: NewMail<'_>, dry_run: bool) -> Res
     d.bcc = addresses(m.bcc);
     d.subject = m.subject.to_string();
     d.html = pigeon_core::text::text_to_html(m.body);
-    for path in m.attach {
-        let name = std::path::Path::new(path).file_name().map(|n| n.to_string_lossy().into_owned());
-        d.attachments.push(DraftAttachment {
-            name: name.unwrap_or_else(|| "attachment".into()),
-            content_type: None,
-            source: AttachmentSource::File { path: path.clone() },
-        });
-    }
+    d.attachments = files(m.attach)?;
     if dry_run {
         app.save_draft(&mut d)?;
         return Ok(to_drafts(app, &d).await);
@@ -512,6 +547,7 @@ pub struct Reply<'a> {
     pub from: Option<&'a str>,
     pub to: &'a [String],
     pub body: &'a str,
+    pub attach: &'a [String],
 }
 
 /// Reply / reply-all / forward. With `dry_run`, saves the draft unsent.
@@ -519,6 +555,7 @@ pub async fn reply(app: &Pigeon, w: Writes, r: Reply<'_>, dry_run: bool) -> Resu
     if !dry_run {
         w.check()?;
     }
+    let added = files(r.attach)?;
     let a = app.find_account(r.account)?;
     let from = match r.from {
         Some(f) => Some(find_sender(app, f).await?),
@@ -529,6 +566,7 @@ pub async fn reply(app: &Pigeon, w: Writes, r: Reply<'_>, dry_run: bool) -> Resu
     if !r.to.is_empty() {
         d.to = addresses(r.to);
     }
+    d.attachments.extend(added);
     if d.to.is_empty() && d.cc.is_empty() {
         return Err(Error::Other("no recipients (forward needs `to`)".into()));
     }
@@ -672,6 +710,28 @@ fn provider_message(body: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn attachments_must_be_full_paths_to_files_outside_the_data_folder() {
+        let dir = std::env::temp_dir().join(format!("coo-attach-test-{}", std::process::id()));
+        let data = dir.join("data");
+        std::fs::create_dir_all(&data).unwrap();
+        let ok = dir.join("report.pdf");
+        std::fs::write(&ok, b"pdf").unwrap();
+        std::fs::write(data.join("tokens.json"), b"{}").unwrap();
+        let data = data.canonicalize().unwrap();
+        let p = |x: &std::path::Path| x.to_string_lossy().into_owned();
+
+        let got = files_outside(&[p(&ok)], Some(&data)).unwrap();
+        assert_eq!(got[0].name, "report.pdf");
+        assert!(files_outside(&["report.pdf".into()], Some(&data)).unwrap_err().to_string().contains("full path"));
+        assert!(files_outside(&[p(&dir)], Some(&data)).unwrap_err().to_string().contains("not a file"));
+        assert!(files_outside(&[p(&dir.join("missing.pdf"))], Some(&data)).is_err());
+        // Also through a path that leads in from outside.
+        let sneaky = p(&dir.join("data/../data/tokens.json"));
+        assert!(files_outside(&[sneaky], Some(&data)).unwrap_err().to_string().contains("data folder"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     /// A draft is found by its id or its server copy's id; deleting needs
     /// writes allowed and removes it (no server copy: no network).

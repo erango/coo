@@ -33,7 +33,8 @@ Coo.
 
 Read-only by default. Write tools (mail actions, reply/send, RSVP, create
 event) appear only with `--allow-write`, and reply/send still only save a
-draft unless the call passes `send: true`.
+draft unless the call passes `send: true`. Both take `attach`: full paths
+of local files (up to 25 MB in all; nothing from Coo's own data folder).
 
 Print a ready-made config, with this binary's absolute path and every env var
 it needs (agents launched from GUI apps don't get your shell's PATH or env):
@@ -129,7 +130,7 @@ local zone; all-day events use `YYYY-MM-DD`.
 **Writes** (`act`, `undo`, `send`, `reply`, `rsvp`, `event-create`,
 `event-delete`, `logout`) run directly at a terminal, but from a script or
 agent they need `--yes`. `send` and `reply` accept `--dry-run` (save a draft,
-don't send). `PIGEON_AGENT_READONLY=1` blocks all writes regardless.
+don't send) and `--attach <path>` (repeat for more files). `PIGEON_AGENT_READONLY=1` blocks all writes regardless.
 
 **Exit codes:** 0 ok · 1 error · 2 bad usage · 3 sign-in required (run
 `coo login`) · 4 write blocked.

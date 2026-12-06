@@ -182,6 +182,9 @@ enum Cmd {
         to: Vec<String>,
         #[arg(long)]
         body: String,
+        /// A local file to attach (repeat for more).
+        #[arg(long)]
+        attach: Vec<String>,
         /// Save a draft instead of sending.
         #[arg(long)]
         dry_run: bool,
@@ -825,7 +828,7 @@ async fn run(cli: Cli) -> pigeon_core::Result<()> {
             };
             emit(json, &ops::send(&app, w, m, dry_run).await?, print_draft);
         }
-        Cmd::Reply { account, message_id, all, forward, from, to, body, dry_run } => {
+        Cmd::Reply { account, message_id, all, forward, from, to, body, attach, dry_run } => {
             let kind = match (all, forward) {
                 (_, true) => ReplyKind::Forward,
                 (true, false) => ReplyKind::ReplyAll,
@@ -838,6 +841,7 @@ async fn run(cli: Cli) -> pigeon_core::Result<()> {
                 from: from.as_deref(),
                 to: &to,
                 body: &body,
+                attach: &attach,
             };
             emit(json, &ops::reply(&app, w, r, dry_run).await?, print_draft);
         }
@@ -937,6 +941,9 @@ fn print_draft(d: &DraftOut) {
         println!("         replying from a different account than the one that received it");
     }
     println!("to:      {}\ncc:      {}\nsubject: {}", list(&d.to), list(&d.cc), d.subject);
+    if !d.attachments.is_empty() {
+        println!("attach:  {}", d.attachments.join(", "));
+    }
     match &d.message_id {
         Some(id) => println!("sent {id}"),
         None => println!("draft saved: {} (not sent)", d.draft_id),
