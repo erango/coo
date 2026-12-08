@@ -270,6 +270,17 @@ impl Pigeon {
 
     /// Local path of an attachment, downloading on first use.
     pub async fn attachment(&self, account: &Account, message_id: &str, attachment_id: &str) -> Result<PathBuf> {
+        // A file already here needs no sign-in or network.
+        let known = self.store().attachments(&account.id, message_id)?;
+        if let Some(path) = known
+            .into_iter()
+            .find(|a| a.meta.id == attachment_id)
+            .and_then(|a| a.local_path)
+            .map(PathBuf::from)
+            .filter(|p| p.exists())
+        {
+            return Ok(path);
+        }
         let (id, store, cache) = (account.id.as_str(), &*self.store, self.data_dir.as_path());
         match &*self.backend(account)? {
             Backend::Microsoft(p) => download_attachment(p, id, message_id, attachment_id, store, cache).await,

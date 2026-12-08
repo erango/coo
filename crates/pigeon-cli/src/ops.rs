@@ -427,6 +427,86 @@ pub struct NewMail<'a> {
     pub attach: &'a [String],
 }
 
+/// `raw` with `~/` expanded, if the result is an absolute path.
+fn full_path(raw: &str) -> Option<std::path::PathBuf> {
+    match raw.strip_prefix("~/") {
+        Some(rest) => std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(rest)),
+        None => Some(std::path::PathBuf::from(raw)),
+    }
+    .filter(|p| p.is_absolute())
+}
+
+/// An attachment of a message as a local file. It is downloaded into Coo's
+/// cache on first use; with `save_to` a copy goes into that folder too, under
+/// a name no existing file has.
+pub async fn download_attachment(
+    app: &Pigeon,
+    account: &str,
+    message_id: &str,
+    attachment_id: &str,
+    save_to: Option<&str>,
+) -> Result<AttachmentFileOut> {
+    let a = app.find_account(account)?;
+    // Check the folder before downloading anything.
+    let dest = save_to.map(save_folder).transpose()?;
+    // The attachment list comes with the body.
+    let body = app.body(&a, message_id).await?;
+    let meta =
+        body.attachments.iter().find(|x| x.meta.id == attachment_id).map(|x| x.meta.clone()).ok_or_else(|| {
+            Error::Other(format!("message {message_id} has no attachment {attachment_id} (ids are in get_message)"))
+        })?;
+    let cached = app.attachment(&a, message_id, attachment_id).await?;
+    let path = match dest {
+        Some(dir) => {
+            let to = pigeon_engine::service::free_path(&dir, &pigeon_engine::service::safe_file_name(&meta.name));
+            std::fs::copy(&cached, &to)?;
+            to
+        }
+        None => cached,
+    };
+    let size = std::fs::metadata(&path).ok().map(|m| m.len()).or(meta.size);
+    Ok(AttachmentFileOut {
+        path: path.to_string_lossy().into_owned(),
+        name: meta.name,
+        content_type: meta.content_type,
+        size,
+    })
+}
+
+/// A folder an agent may save attachments into.
+fn save_folder(raw: &str) -> Result<std::path::PathBuf> {
+    let home = std::env::var_os("HOME").map(std::path::PathBuf::from).and_then(|h| h.canonicalize().ok());
+    let data = pigeon_core::paths::data_dir().ok().and_then(|d| d.canonicalize().ok());
+    save_folder_in(raw, home.as_deref(), data.as_deref())
+}
+
+/// The checks behind [`save_folder`]: an existing folder in the home folder,
+/// outside ~/Library, hidden folders and Coo's data folder. Mail attachments
+/// come from strangers, so they never land where macOS or a shell would
+/// pick them up and run them.
+fn save_folder_in(
+    raw: &str,
+    home: Option<&std::path::Path>,
+    data: Option<&std::path::Path>,
+) -> Result<std::path::PathBuf> {
+    let bad = |why: &str| Error::Other(format!("save_to {raw:?}: {why}"));
+    let path = full_path(raw).ok_or_else(|| bad("give a full path (starting with / or ~/)"))?;
+    let real = path.canonicalize().map_err(|e| bad(&e.to_string()))?;
+    if !real.is_dir() {
+        return Err(bad("not a folder"));
+    }
+    let home = home.ok_or_else(|| bad("no home folder"))?;
+    let inside = real.strip_prefix(home).map_err(|_| bad("pick a folder in your home folder, like ~/Downloads"))?;
+    let first = inside.components().next().map(|c| c.as_os_str().to_string_lossy().into_owned());
+    if first.as_deref() == Some("Library")
+        || inside.components().any(|c| c.as_os_str().to_string_lossy().starts_with('.'))
+        || data.is_some_and(|d| real.starts_with(d))
+    {
+        return Err(bad("not in ~/Library or a hidden folder; pick a folder like ~/Downloads"));
+    }
+    Ok(real)
+}
+
 /// Local files to attach, checked first: each an existing regular file
 /// (`~/` is expanded; otherwise the path must be absolute, since an agent's
 /// working directory is anyone's guess), none inside Coo's own data folder
@@ -441,18 +521,16 @@ fn files_outside(paths: &[String], data: Option<&std::path::Path>) -> Result<Vec
     let mut total = 0u64;
     let mut out = Vec::new();
     for raw in paths {
-        let path = match raw.strip_prefix("~/") {
-            Some(rest) => std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(rest)),
-            None => Some(std::path::PathBuf::from(raw)),
-        }
-        .filter(|p| p.is_absolute())
-        .ok_or_else(|| Error::Other(format!("attachment {raw:?}: give a full path (starting with / or ~/)")))?;
+        let path = full_path(raw)
+            .ok_or_else(|| Error::Other(format!("attachment {raw:?}: give a full path (starting with / or ~/)")))?;
         let real = path.canonicalize().map_err(|e| Error::Other(format!("attachment {raw:?}: {e}")))?;
         let meta = std::fs::metadata(&real).map_err(|e| Error::Other(format!("attachment {raw:?}: {e}")))?;
         if !meta.is_file() {
             return Err(Error::Other(format!("attachment {raw:?} is not a file")));
         }
-        if data.is_some_and(|d| real.starts_with(d)) {
+        // Attachments Coo downloaded may go back out (forwarding a file);
+        // nothing else from the data folder may.
+        if data.is_some_and(|d| real.starts_with(d) && !real.starts_with(d.join("attachments"))) {
             return Err(Error::Other(format!("attachment {raw:?} is in Coo's data folder, which can't be attached")));
         }
         total += meta.len();
@@ -712,6 +790,30 @@ mod tests {
     use super::*;
 
     #[test]
+    fn attachments_are_saved_only_into_ordinary_home_folders() {
+        let home = std::env::temp_dir().join(format!("coo-save-test-{}", std::process::id()));
+        for d in ["Downloads/x", "Library/LaunchAgents", ".ssh", "data"] {
+            std::fs::create_dir_all(home.join(d)).unwrap();
+        }
+        let home = home.canonicalize().unwrap();
+        let data = home.join("data");
+        let p = |x: &str| home.join(x).to_string_lossy().into_owned();
+        let ok = |x: &str| save_folder_in(&p(x), Some(&home), Some(&data));
+        assert_eq!(ok("Downloads").unwrap(), home.join("Downloads"));
+        assert!(ok("Downloads/x").is_ok());
+        assert!(ok("Library/LaunchAgents").is_err());
+        assert!(ok(".ssh").is_err());
+        assert!(ok("data").is_err());
+        assert!(ok("missing").is_err());
+        assert!(save_folder_in("Downloads", Some(&home), Some(&data)).unwrap_err().to_string().contains("full path"));
+        assert!(save_folder_in("/tmp", Some(&home), Some(&data)).is_err());
+        // A link from an ordinary folder into a refused one is followed.
+        std::os::unix::fs::symlink(home.join("Library/LaunchAgents"), home.join("Downloads/la")).unwrap();
+        assert!(ok("Downloads/la").is_err());
+        std::fs::remove_dir_all(&home).ok();
+    }
+
+    #[test]
     fn attachments_must_be_full_paths_to_files_outside_the_data_folder() {
         let dir = std::env::temp_dir().join(format!("coo-attach-test-{}", std::process::id()));
         let data = dir.join("data");
@@ -730,6 +832,10 @@ mod tests {
         // Also through a path that leads in from outside.
         let sneaky = p(&dir.join("data/../data/tokens.json"));
         assert!(files_outside(&[sneaky], Some(&data)).unwrap_err().to_string().contains("data folder"));
+        // Downloaded attachments can be forwarded.
+        std::fs::create_dir_all(data.join("attachments/a/b")).unwrap();
+        std::fs::write(data.join("attachments/a/b/scan.pdf"), b"pdf").unwrap();
+        assert!(files_outside(&[p(&data.join("attachments/a/b/scan.pdf"))], Some(&data)).is_ok());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -757,6 +863,55 @@ mod tests {
         assert!(app.store().draft(&d.id).unwrap().is_some());
         delete_draft(&app, Writes { allowed: true, reason: "" }, &d.id).await.unwrap();
         assert!(app.store().draft(&d.id).unwrap().is_none());
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// The attachment list comes from the stored body and a file Coo already
+    /// has needs no network; unknown ids are refused.
+    #[tokio::test]
+    async fn downloads_a_cached_attachment() {
+        let dir = std::env::temp_dir().join(format!("coo-download-{}", pigeon_core::auth::random_token(4)));
+        std::fs::create_dir_all(dir.join("attachments")).unwrap();
+        let app = Pigeon::open_with(dir.clone(), pigeon_core::tokens::TokenStore::File(dir.join("t.json"))).unwrap();
+        let account = Account {
+            id: Account::make_id(ProviderKind::Google, "me@x.com"),
+            provider: ProviderKind::Google,
+            email: "me@x.com".into(),
+            display_name: "Me".into(),
+        };
+        let file = dir.join("attachments/report.pdf");
+        std::fs::write(&file, b"pdf!").unwrap();
+        {
+            let mut st = app.store();
+            st.upsert_account(&account).unwrap();
+            let h = MessageHeader { id: "m".into(), thread_id: "t".into(), ..Default::default() };
+            st.apply_mail(&account.id, "f", &[MailChange::Upsert(h)], "1").unwrap();
+            let body = StoredBody {
+                text: Some("see attached".into()),
+                attachments: vec![StoredAttachment {
+                    meta: AttachmentMeta {
+                        id: "a1".into(),
+                        name: "report.pdf".into(),
+                        content_type: Some("application/pdf".into()),
+                        ..Default::default()
+                    },
+                    local_path: Some(file.to_string_lossy().into_owned()),
+                }],
+                ..Default::default()
+            };
+            assert!(st.save_body(&account.id, "m", &body).unwrap());
+        }
+        let got = download_attachment(&app, "me@x.com", "m", "a1", None).await.unwrap();
+        assert_eq!(got.path, file.to_string_lossy());
+        assert_eq!((got.name.as_str(), got.size), ("report.pdf", Some(4)));
+        assert!(
+            download_attachment(&app, "me@x.com", "m", "nope", None)
+                .await
+                .unwrap_err()
+                .to_string()
+                .contains("no attachment")
+        );
+        assert!(download_attachment(&app, "me@x.com", "m", "a1", Some("/tmp")).await.is_err());
         std::fs::remove_dir_all(dir).ok();
     }
 

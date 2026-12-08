@@ -34,7 +34,14 @@ Coo.
 Read-only by default. Write tools (mail actions, reply/send, RSVP, create
 event) appear only with `--allow-write`, and reply/send still only save a
 draft unless the call passes `send: true`. Both take `attach`: full paths
-of local files (up to 25 MB in all; nothing from Coo's own data folder).
+of local files (up to 25 MB in all; nothing from Coo's own data folder
+except attachments it downloaded, so a file can be forwarded).
+
+`download_attachment` (always available) saves an attachment as a local file
+and returns its path, so the agent can read it. Without `save_to` the file
+stays in Coo's cache; with `save_to` a copy goes into that folder in your home
+folder (not `~/Library` or a hidden folder), under a free name that never
+replaces an existing file.
 
 Print a ready-made config, with this binary's absolute path and every env var
 it needs (agents launched from GUI apps don't get your shell's PATH or env):
@@ -115,6 +122,7 @@ Add `--json` to any command for structured output on stdout (errors too).
 | `coo --json search "invoice from:dana has:attachment" [--server]` | search; `--server` also asks the servers |
 | `coo --json get ACCOUNT MESSAGE_ID` | one message with plain-text body |
 | `coo --json thread ACCOUNT THREAD_ID` | whole conversation |
+| `coo --json attachment ACCOUNT MESSAGE_ID ATTACHMENT_ID [--save-to ~/Downloads]` | save an attachment, print its path |
 | `coo --json agenda --from today --to +7d` | events |
 | `coo --json freebusy ACCOUNT a@x.com,b@y.com --from +1d --to +2d` | busy times |
 | `coo --json sync` | pull new mail/events |

@@ -107,7 +107,14 @@ enum Cmd {
         max_chars: usize,
     },
     /// Download an attachment and print its local path.
-    Attachment { account: String, message_id: String, attachment_id: String },
+    Attachment {
+        account: String,
+        message_id: String,
+        attachment_id: String,
+        /// Also copy it into this folder (in your home folder), under a free name.
+        #[arg(long)]
+        save_to: Option<String>,
+    },
     /// Events in a range. Times: now, today, tomorrow, +7d, -6h, YYYY-MM-DD,
     /// YYYY-MM-DDTHH:MM, RFC 3339.
     #[command(alias = "events")]
@@ -760,10 +767,9 @@ async fn run(cli: Cli) -> pigeon_core::Result<()> {
                 }
             })
         }
-        Cmd::Attachment { account, message_id, attachment_id } => {
-            let a = app.find_account(&account)?;
-            let path = app.attachment(&a, &message_id, &attachment_id).await?;
-            emit(json, &serde_json::json!({"path": path}), |_| println!("{}", path.display()));
+        Cmd::Attachment { account, message_id, attachment_id, save_to } => {
+            let f = ops::download_attachment(&app, &account, &message_id, &attachment_id, save_to.as_deref()).await?;
+            emit(json, &f, |f| println!("{}", f.path));
         }
         Cmd::Agenda { from, to, account } => {
             let (from, to) = (ops::parse_when(&from, now)?, ops::parse_when(&to, now)?);

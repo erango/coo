@@ -150,6 +150,15 @@ pub struct AttachmentOut {
     pub inline: bool,
 }
 
+/// An attachment saved as a local file.
+#[derive(Debug, Serialize)]
+pub struct AttachmentFileOut {
+    pub path: String,
+    pub name: String,
+    pub content_type: Option<String>,
+    pub size: Option<u64>,
+}
+
 #[derive(Debug, Serialize)]
 pub struct FullMessageOut {
     #[serde(flatten)]

@@ -2702,7 +2702,7 @@ pub async fn run(app: Arc<Pigeon>, mut rx: mpsc::UnboundedReceiver<Cmd>, tx: mps
 
 /// An attachment's name made safe to save under: no folders (`/`), no
 /// Finder-hidden leading dot, no colons (Finder shows them as `/`).
-fn safe_file_name(name: &str) -> String {
+pub fn safe_file_name(name: &str) -> String {
     let cleaned: String =
         name.chars().map(|c| if matches!(c, '/' | ':' | '\\') || c.is_control() { '-' } else { c }).collect();
     let cleaned = cleaned.trim().trim_start_matches('.').trim();
@@ -2728,7 +2728,7 @@ pub fn eml_name(subject: &str) -> String {
 }
 
 /// `dir/name`, or `dir/name 2.ext`, `name 3.ext`… when that's taken.
-fn free_path(dir: &std::path::Path, name: &str) -> std::path::PathBuf {
+pub fn free_path(dir: &std::path::Path, name: &str) -> std::path::PathBuf {
     let first = dir.join(name);
     if !first.exists() {
         return first;
